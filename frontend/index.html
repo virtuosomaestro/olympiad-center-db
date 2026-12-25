@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Olympiad Center</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f4f6fb;color:#1c2333}
+header{background:#27357a;color:#fff;padding:16px 24px}
+header h1{margin:0 0 10px;font-size:22px}
+button{border:0;border-radius:6px;padding:8px 14px;background:#4356c4;color:#fff;cursor:pointer}
+nav button.on{background:#fff;color:#27357a}
+main{padding:20px 24px}
+form{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+input,select{padding:8px;border:1px solid #c5cbe0;border-radius:6px}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;background:#fff}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid #e3e7f2}
+th{background:#e8ebf7}
+#msg{min-height:20px;color:#b3261e}
+</style>
+</head>
+<body>
+<header><h1>Olympiad Preparation Center</h1><nav id="nav"></nav></header>
+<main><div id="msg"></div><form id="form"></form><div class="wrap"><table id="table"></table></div></main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function api(path, body, method) {
+  const r = await fetch('/api/' + path, method ? {method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Check the form fields');
+  return data;
+}
+
+const input = (name, label, type = 'text', required = true) =>
+  `<input name="${name}" placeholder="${label}" type="${type}" ${required ? 'required' : ''}>`;
+const select = (name, label, rows, id, text) =>
+  `<select name="${name}" required><option value="">${label}</option>` +
+  rows.map(r => `<option value="${r[id]}">${esc(text(r))}</option>`).join('') + '</select>';
+const person = s => s.last_name + ' ' + s.first_name;
+
+const pages = {
+  students: async () => input('first_name', 'First name') + input('last_name', 'Last name') +
+    input('grade', 'Grade', 'number') +
+    select('school_id', 'School', await api('schools'), 'school_id', s => s.name + ', ' + s.city) +
+    input('home_city', 'City') + input('phone', 'Student phone', 'tel', false) +
+    input('parent_name', 'Parent name') + input('parent_phone', 'Parent phone', 'tel'),
+  groups: null,
+  enrollments: async () =>
+    select('student_id', 'Student', await api('students'), 'student_id', person) +
+    select('group_id', 'Group', await api('groups'), 'group_id', g => `${g.name} (${g.branch}, free: ${g.free_seats})`),
+  schedule: null,
+  exams: null,
+  results: async () =>
+    select('exam_id', 'Exam', await api('exams'), 'exam_id', e => `${e.subject}: ${e.title} ${e.exam_date}`) +
+    select('student_id', 'Student', await api('students'), 'student_id', person) +
+    input('score', 'Score', 'number'),
+};
+let current = 'students';
+
+async function show(page) {
+  current = page;
+  $('msg').textContent = '';
+  $('nav').innerHTML = Object.keys(pages).map(p =>
+    `<button class="${p === page ? 'on' : ''}" onclick="show('${p}')">${p[0].toUpperCase() + p.slice(1)}</button>`).join(' ');
+  try {
+    $('form').innerHTML = pages[page] ? await pages[page]() + '<button>Save</button>' : '';
+    const rows = await api(page);
+    if (page !== current) return;
+    const cols = Object.keys(rows[0] || {}).filter(c => !c.endsWith('_id'));
+    const leave = page === 'enrollments';
+    $('table').innerHTML = rows.length
+      ? '<tr>' + cols.map(c => `<th>${c.replaceAll('_', ' ')}</th>`).join('') + (leave ? '<th></th>' : '') + '</tr>' +
+        rows.map(r => '<tr>' + cols.map(c => `<td>${esc(r[c])}</td>`).join('') +
+          (leave ? `<td><button onclick="leaveGroup(${r.enrollment_id})">Remove</button></td>` : '') + '</tr>').join('')
+      : '<tr><td>No data</td></tr>';
+  } catch (e) { $('msg').textContent = e.message; }
+}
+
+async function send(path, body) {
+  try { await api(path, body, 'POST'); await show(current); }
+  catch (e) { $('msg').textContent = e.message; }
+}
+function leaveGroup(id) { send(`enrollments/${id}/leave`, {}); }
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(e.target));
+  if (!body.phone) delete body.phone;
+  send(current, body);
+};
+show(current);
+</script>
+</body>
+</html>
